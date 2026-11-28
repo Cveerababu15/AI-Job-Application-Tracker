@@ -9,6 +9,7 @@ import {
   HiOutlineXCircle,
 } from "react-icons/hi2";
 import API from "../services/api.js";
+import DashboardCharts from "../components/charts/DashboardCharts.jsx";
 
 function Dashboard() {
   const [stats, setStats] = useState(null);
@@ -134,6 +135,8 @@ function Dashboard() {
           </ul>
         </div>
       </div>
+
+      <DashboardCharts />
     </div>
   );
 }
