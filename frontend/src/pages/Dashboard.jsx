@@ -8,31 +8,71 @@ import {
   HiOutlineCheckCircle,
   HiOutlineXCircle,
 } from "react-icons/hi2";
-import API from "../services/api.js";
+import { getApiErrorMessage } from "../services/api.js";
+import {
+  getMatchScoreStats,
+  getStatusStats,
+  getSummaryStats,
+  getTimelineStats,
+} from "../services/stats.js";
+import DashboardCharts from "../components/charts/DashboardCharts.jsx";
 
 function Dashboard() {
-  const [stats, setStats] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [statusState, setStatusState] = useState({ data: [], loading: true, error: null });
+  const [timelineState, setTimelineState] = useState({ data: [], loading: true, error: null });
+  const [matchState, setMatchState] = useState({ data: [], loading: true, error: null });
+  const [summaryState, setSummaryState] = useState({ data: null, loading: true, error: null });
 
   useEffect(() => {
     let cancelled = false;
-    const fetchData = async () => {
-      try {
-        const res = await API.get("/jobs/dashboard");
-        if (!cancelled) setStats(res.data);
-      } catch (err) {
-        const msg =
-          err.response?.data?.message || err.message || "Could not load dashboard.";
-        toast.error(msg);
-      } finally {
-        if (!cancelled) setLoading(false);
+
+    const loadDashboard = async () => {
+      const [statusRes, timelineRes, matchRes, summaryRes] = await Promise.allSettled([
+        getStatusStats(),
+        getTimelineStats("12w"),
+        getMatchScoreStats(),
+        getSummaryStats(),
+      ]);
+
+      if (cancelled) return;
+
+      setStatusState(
+        statusRes.status === "fulfilled"
+          ? { data: statusRes.value.data, loading: false, error: null }
+          : { data: [], loading: false, error: getApiErrorMessage(statusRes.reason, "Failed to load status chart.") }
+      );
+
+      setTimelineState(
+        timelineRes.status === "fulfilled"
+          ? { data: timelineRes.value.data, loading: false, error: null }
+          : { data: [], loading: false, error: getApiErrorMessage(timelineRes.reason, "Failed to load timeline chart.") }
+      );
+
+      setMatchState(
+        matchRes.status === "fulfilled"
+          ? { data: matchRes.value.data, loading: false, error: null }
+          : { data: [], loading: false, error: getApiErrorMessage(matchRes.reason, "Failed to load match score chart.") }
+      );
+
+      if (summaryRes.status === "fulfilled") {
+        setSummaryState({ data: summaryRes.value.data, loading: false, error: null });
+      } else {
+        const msg = getApiErrorMessage(summaryRes.reason, "Could not load dashboard.");
+        setSummaryState({ data: null, loading: false, error: msg });
+        if (summaryRes.reason?.response?.status !== 401) {
+          toast.error(msg);
+        }
       }
     };
-    fetchData();
+
+    loadDashboard();
     return () => {
       cancelled = true;
     };
   }, []);
+
+  const stats = summaryState.data;
+  const loading = summaryState.loading;
 
   const cards = [
     {
@@ -134,6 +174,13 @@ function Dashboard() {
           </ul>
         </div>
       </div>
+
+      <DashboardCharts
+        statusState={statusState}
+        timelineState={timelineState}
+        matchState={matchState}
+        summaryState={summaryState}
+      />
     </div>
   );
 }

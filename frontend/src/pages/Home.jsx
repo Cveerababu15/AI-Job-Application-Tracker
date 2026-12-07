@@ -1,14 +1,52 @@
-import { Link } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { toast } from "react-toastify";
 import {
   HiArrowRight,
   HiOutlineBolt,
   HiOutlineChartBar,
   HiOutlineDocumentMagnifyingGlass,
   HiOutlineShieldCheck,
+  HiOutlineSparkles,
 } from "react-icons/hi2";
+import { demoLogin } from "../services/auth.js";
+import { getApiErrorMessage, warmUpServer } from "../services/api.js";
 
 function Home() {
   const token = localStorage.getItem("token");
+  const navigate = useNavigate();
+  const [demoLoading, setDemoLoading] = useState(false);
+  const [slowWake, setSlowWake] = useState(false);
+
+  useEffect(() => {
+    warmUpServer();
+  }, []);
+
+  useEffect(() => {
+    if (!demoLoading) {
+      setSlowWake(false);
+      return;
+    }
+    const timer = setTimeout(() => setSlowWake(true), 3500);
+    return () => clearTimeout(timer);
+  }, [demoLoading]);
+
+  const handleQuickDemo = async () => {
+    setDemoLoading(true);
+    try {
+      const res = await demoLogin();
+      localStorage.setItem("token", res.data.token);
+      if (res.data.user) {
+        localStorage.setItem("user", JSON.stringify(res.data.user));
+      }
+      toast.success("Signed in to recruiter demo!");
+      navigate("/dashboard", { replace: true });
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, "Demo login failed. Try again."));
+    } finally {
+      setDemoLoading(false);
+    }
+  };
 
   return (
     <div className="overflow-hidden">
@@ -44,22 +82,36 @@ function Home() {
                 </Link>
               ) : (
                 <>
+                  <button
+                    type="button"
+                    onClick={handleQuickDemo}
+                    disabled={demoLoading}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 px-8 py-3.5 text-base font-semibold text-white shadow-xl shadow-indigo-500/30 transition hover:from-indigo-500 hover:to-violet-500 disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
+                  >
+                    <HiOutlineSparkles className="h-5 w-5" />
+                    {demoLoading ? "Loading demo…" : "Try Live Demo"}
+                  </button>
                   <Link
                     to="/register"
-                    className="inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 px-8 py-3.5 text-base font-semibold text-white shadow-xl shadow-indigo-500/30 transition hover:from-indigo-500 hover:to-violet-500 sm:w-auto"
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-2xl border border-slate-300 bg-white px-7 py-3.5 text-base font-semibold text-slate-800 shadow-sm transition hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800 sm:w-auto"
                   >
                     Get started free
                     <HiArrowRight className="h-5 w-5" />
                   </Link>
                   <Link
                     to="/login"
-                    className="inline-flex w-full items-center justify-center rounded-2xl border border-slate-300 bg-white px-8 py-3.5 text-base font-semibold text-slate-800 shadow-sm transition hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800 sm:w-auto"
+                    className="inline-flex w-full items-center justify-center rounded-2xl border border-slate-300 bg-white px-7 py-3.5 text-base font-semibold text-slate-800 shadow-sm transition hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800 sm:w-auto"
                   >
                     Log in
                   </Link>
                 </>
               )}
             </div>
+            {slowWake && (
+              <p className="mx-auto mt-4 max-w-md rounded-xl border border-indigo-200 bg-indigo-50/80 px-4 py-2 text-xs text-indigo-800 dark:border-indigo-800/60 dark:bg-indigo-950/50 dark:text-indigo-200">
+                Waking up the backend server (free-tier cold start can take 15–30 seconds)…
+              </p>
+            )}
           </div>
 
           <div className="mx-auto mt-20 grid max-w-5xl gap-6 sm:grid-cols-3">

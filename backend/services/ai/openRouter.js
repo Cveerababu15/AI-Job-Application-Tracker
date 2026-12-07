@@ -47,15 +47,13 @@ function normalizeAnalysis(parsed, fallback) {
   };
 }
 
-async function callOpenRouter({ resumeText, jobDescription, timeoutMs = 55000 }) {
+async function callOpenRouter({ resumeText, jobDescription, heuristic: providedHeuristic, timeoutMs = 35000 }) {
   const apiKey = getApiKey();
   if (!apiKey) return null;
 
-  const resume = normalizeText(resumeText);
-  const jd = normalizeText(jobDescription);
-  const resumeSlice = resume.slice(0, 14000);
-  const jdSlice = jd.slice(0, 14000);
-  const heuristic = heuristicCompare(resumeSlice, jdSlice);
+  const resumeSlice = normalizeText(resumeText).slice(0, 14000);
+  const jdSlice = normalizeText(jobDescription).slice(0, 14000);
+  const heuristic = providedHeuristic || heuristicCompare(resumeSlice, jdSlice);
 
   const system = [
     "You are an expert career coach and ATS analyst for ALL industries (tech, business, healthcare, finance, education, etc.).",
@@ -112,6 +110,7 @@ async function callOpenRouter({ resumeText, jobDescription, timeoutMs = 55000 })
           { role: "user", content: user },
         ],
         temperature: 0.3,
+        max_tokens: 1800,
         response_format: { type: "json_object" },
       }),
       signal: controller.signal,

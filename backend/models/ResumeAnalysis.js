@@ -15,4 +15,6 @@ const resumeSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+resumeSchema.index({ userId: 1, atsScore: -1, createdAt: -1 });
+
 module.exports = mongoose.model("ResumeAnalysis", resumeSchema);

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, Navigate, useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
 import {
@@ -7,13 +7,28 @@ import {
   HiOutlineUser,
 } from "react-icons/hi2";
 import { registerUser } from "../services/auth.js";
+import { getApiErrorMessage, warmUpServer } from "../services/api.js";
 
 function Register() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
+  const [slowWake, setSlowWake] = useState(false);
   const navigate = useNavigate();
+
+  useEffect(() => {
+    warmUpServer();
+  }, []);
+
+  useEffect(() => {
+    if (!loading) {
+      setSlowWake(false);
+      return;
+    }
+    const timer = setTimeout(() => setSlowWake(true), 3500);
+    return () => clearTimeout(timer);
+  }, [loading]);
 
   if (localStorage.getItem("token")) {
     return <Navigate to="/dashboard" replace />;
@@ -45,9 +60,7 @@ function Register() {
       toast.success(res.data.message || "Account created successfully!");
       navigate("/dashboard", { replace: true });
     } catch (err) {
-      const msg =
-        err.response?.data?.message || err.message || "Registration failed.";
-      toast.error(msg);
+      toast.error(getApiErrorMessage(err, "Registration failed."));
     } finally {
       setLoading(false);
     }
@@ -110,6 +123,11 @@ function Register() {
             >
               {loading ? "Creating account…" : "Sign up"}
             </button>
+            {slowWake && (
+              <p className="rounded-xl border border-indigo-200 bg-indigo-50/80 px-3 py-2 text-center text-xs text-indigo-800 dark:border-indigo-800/60 dark:bg-indigo-950/50 dark:text-indigo-200">
+                Waking up the backend server (free-tier cold start can take 15–30 seconds)…
+              </p>
+            )}
           </form>
 
           <p className="mt-8 text-center text-sm text-slate-600 dark:text-slate-400">
