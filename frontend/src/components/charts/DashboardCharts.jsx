@@ -14,13 +14,18 @@ function getErrorMessage(reason, fallback) {
   return reason?.response?.data?.message || reason?.message || fallback;
 }
 
-function DashboardCharts() {
-  const [statusState, setStatusState] = useState({ data: [], loading: true, error: null });
-  const [timelineState, setTimelineState] = useState({ data: [], loading: true, error: null });
-  const [matchState, setMatchState] = useState({ data: [], loading: true, error: null });
-  const [summaryState, setSummaryState] = useState({ data: null, loading: true, error: null });
+function DashboardCharts({ statusState, timelineState, matchState, summaryState }) {
+  const [fallbackStatus, setFallbackStatus] = useState({ data: [], loading: true, error: null });
+  const [fallbackTimeline, setFallbackTimeline] = useState({ data: [], loading: true, error: null });
+  const [fallbackMatch, setFallbackMatch] = useState({ data: [], loading: true, error: null });
+  const [fallbackSummary, setFallbackSummary] = useState({ data: null, loading: true, error: null });
+
+  const hasControlledProps = Boolean(
+    statusState && timelineState && matchState && summaryState
+  );
 
   useEffect(() => {
+    if (hasControlledProps) return undefined;
     let cancelled = false;
 
     const loadStats = async () => {
@@ -33,25 +38,25 @@ function DashboardCharts() {
 
       if (cancelled) return;
 
-      setStatusState(
+      setFallbackStatus(
         statusRes.status === "fulfilled"
           ? { data: statusRes.value.data, loading: false, error: null }
           : { data: [], loading: false, error: getErrorMessage(statusRes.reason, "Failed to load status chart.") }
       );
 
-      setTimelineState(
+      setFallbackTimeline(
         timelineRes.status === "fulfilled"
           ? { data: timelineRes.value.data, loading: false, error: null }
           : { data: [], loading: false, error: getErrorMessage(timelineRes.reason, "Failed to load timeline chart.") }
       );
 
-      setMatchState(
+      setFallbackMatch(
         matchRes.status === "fulfilled"
           ? { data: matchRes.value.data, loading: false, error: null }
           : { data: [], loading: false, error: getErrorMessage(matchRes.reason, "Failed to load match score chart.") }
       );
 
-      setSummaryState(
+      setFallbackSummary(
         summaryRes.status === "fulfilled"
           ? { data: summaryRes.value.data, loading: false, error: null }
           : { data: null, loading: false, error: getErrorMessage(summaryRes.reason, "Failed to load stats summary.") }
@@ -63,7 +68,12 @@ function DashboardCharts() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [hasControlledProps]);
+
+  const resolvedStatus = statusState || fallbackStatus;
+  const resolvedTimeline = timelineState || fallbackTimeline;
+  const resolvedMatch = matchState || fallbackMatch;
+  const resolvedSummary = summaryState || fallbackSummary;
 
   return (
     <section className="mt-12 space-y-6">
@@ -77,27 +87,27 @@ function DashboardCharts() {
       </div>
 
       <StatsSummaryCards
-        data={summaryState.data}
-        loading={summaryState.loading}
-        error={summaryState.error}
+        data={resolvedSummary.data}
+        loading={resolvedSummary.loading}
+        error={resolvedSummary.error}
       />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <StatusBarChart
-          data={statusState.data}
-          loading={statusState.loading}
-          error={statusState.error}
+          data={resolvedStatus.data}
+          loading={resolvedStatus.loading}
+          error={resolvedStatus.error}
         />
         <ApplicationsTimelineChart
-          data={timelineState.data}
-          loading={timelineState.loading}
-          error={timelineState.error}
+          data={resolvedTimeline.data}
+          loading={resolvedTimeline.loading}
+          error={resolvedTimeline.error}
         />
         <div className="lg:col-span-2">
           <MatchScoreChart
-            data={matchState.data}
-            loading={matchState.loading}
-            error={matchState.error}
+            data={resolvedMatch.data}
+            loading={resolvedMatch.loading}
+            error={resolvedMatch.error}
           />
         </div>
       </div>

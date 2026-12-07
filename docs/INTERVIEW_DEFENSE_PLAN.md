@@ -111,17 +111,13 @@ Answer in **first person**, tied to **this** project. Be honest: you have JWT au
 
 ---
 
-### Q2. “You say JWT/RBAC. Where is role-based access? Can User A delete User B’s job?”
+### Q2. “How do you enforce authorization? Can User A modify or delete User B’s job?”
 
 **Answer:**
 
-> “Strictly speaking this app is **authentication + ownership**, not multi-role RBAC. The User model has `name`, `email`, `password` — no `role` field, and no `authorizeRoles` middleware.
-> On **create** and **get all**, I scope by `userId: req.user` from the verified JWT, so each user only *lists* their own applications.
-> A real gap I would call out in defense: `update`/`delete` currently use `findByIdAndUpdate` / `findByIdAndDelete` by `:id` without also matching `userId`. That is a classic **IDOR** risk. The production fix is:
-> `JobApplication.findOneAndDelete({ _id: id, userId: req.user })`.
-> True RBAC (admin vs user) would add `role` on User + middleware like `if (!roles.includes(req.userRole)) return 403`.”
-
-*(Interviewers love honesty + the exact fix. That often scores higher than fake RBAC claims.)*
+> “This app uses **JWT authentication + strict per-user resource ownership** rather than multi-role RBAC (since every user is a job seeker).
+> Every protected query scopes by `userId: req.user` from the verified JWT: `addJob` sets `userId: req.user`, `getJobs` and stats pipelines filter by `userId`, and both `updateJob` (`findOneAndUpdate({ _id, userId })`) and `deleteJob` (`findOneAndDelete({ _id, userId })`) enforce ownership in the database query itself.
+> I also validate `ObjectId` format, use an explicit field allowlist so `userId` cannot be mass-assigned, enable `runValidators: true`, and restrict `jobLink` to `http://` or `https://` URLs.”
 
 ---
 
@@ -142,19 +138,17 @@ Answer in **first person**, tied to **this** project. Be honest: you have JWT au
 
 **Answer:**
 
-> “Client guard is a UX gate only — it checks token *presence*, not validity. Real enforcement is on the server: `jwt.verify` in `authMiddleware` rejects expired/tampered tokens with **401**.
-> Gap today: no Axios **response** interceptor to clear storage and redirect on 401, so the UI may briefly show a page then fail API calls. Production improvement: response interceptor → on 401 clear `token`/`user` → `navigate('/login')`. Optionally decode JWT `exp` client-side for early redirect, but server verify remains the source of truth.”
+> “Client guard is a UX gate only — it checks token *presence*, not validity. Real enforcement is on the server: `jwt.verify` in `authMiddleware` rejects expired/tampered tokens or invalid `ObjectId` payloads with **401**.
+> In `services/api.js`, an Axios response interceptor catches any `401`, clears `token` and `user` from `localStorage`, and redirects to `/login`, while pages suppress duplicate error toasts during the redirect.”
 
 ---
 
-### Q5. “Dashboard stats — performance bottleneck as jobs grow to thousands?”
+### Q5. “Dashboard stats — how did you optimize performance as jobs grow?”
 
 **Answer:**
 
-> “Today the dashboard endpoint loads the user’s jobs and derives counts in JavaScript (Applied / Interviewing / Offered / Rejected). Fine for a student portfolio dataset; it becomes a bottleneck at scale because we transfer full documents and filter in Node.
-> I would replace it with a MongoDB aggregation:
-> `$match: { userId }` → `$group: { _id: '$status', count: { $sum: 1 } }`.
-> That reduces network payload and CPU on the app server. On the React side I’d also avoid refetching the entire list after every status change (optimistic UI / patch local state) and use route-level code splitting so Dashboard/Resume chunks load on demand.”
+> “Originally `/api/jobs/dashboard` loaded every `JobApplication` document into Node memory and filtered in JavaScript, while the React dashboard fired 5 parallel requests (`/jobs/dashboard` plus 4 `/stats/*` calls).
+> I replaced `getDashboardStats` with a MongoDB `$group` aggregation pipeline, added compound indexes (`{ userId: 1, createdAt: -1 }`, `{ userId: 1, status: 1 }`, `{ userId: 1, atsScore: -1, createdAt: -1 }`), parallelized `statsController` queries with `Promise.all`, and deduplicated the frontend so `Dashboard.jsx` fetches the 4 `/api/stats/*` endpoints once and passes them to `DashboardCharts`.”
 
 ---
 
@@ -471,11 +465,11 @@ export default API;
 
 | Topic | Your line |
 |-------|-----------|
-| Flow | UI → Axios + JWT → Route → authMiddleware → Controller → MongoDB → JSON → setState |
-| Auth | Stateless JWT (`userId`, 7d), Bearer header, bcrypt passwords |
-| AI resilience | OpenRouter/DeepSeek with **heuristic fallback** — feature never hard-depends on LLM uptime |
-| Honest gap | No role RBAC yet; fix IDOR on update/delete with `userId` in query |
-| Perf next step | `React.lazy` routes + memoized job rows + debounced search + aggregation for dashboard |
+| Flow | UI → Axios (`timeout` + Bearer JWT) → Route → `requireDbReady` + `authMiddleware` → Controller → MongoDB (indexed/lean/aggregate) → gzip JSON → setState |
+| Auth & Security | Stateless JWT (`userId`, 7d), bcrypt, IDOR ownership checks (`_id` + `userId`), allowlisted updates, `http(s)` URL validation |
+| Cold-Start & Demo | `/api/health` liveness + `/api/ready` DB check, frontend warmup ping + 3.5s notice, one-click `POST /api/auth/demo` with idempotent seeding |
+| AI resilience | Single-pass heuristic baseline + OpenRouter/DeepSeek (35s timeout, `max_tokens: 1800`) with **heuristic fallback** |
+| Perf | `React.lazy` routes, `memo`/`useMemo`/`useCallback`, debounced search, compound indexes, `Promise.all` aggregations, deduplicated Dashboard fetch |
 
 ---
 

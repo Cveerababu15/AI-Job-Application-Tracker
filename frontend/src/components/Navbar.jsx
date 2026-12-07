@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 import {
   HiOutlineBriefcase,
@@ -20,13 +21,15 @@ function Navbar() {
   const navigate = useNavigate();
   const { theme, toggleTheme } = useTheme();
   const token = localStorage.getItem("token");
-  let user = null;
-  try {
-    const raw = localStorage.getItem("user");
-    if (raw) user = JSON.parse(raw);
-  } catch {
-    user = null;
-  }
+  const rawUser = localStorage.getItem("user");
+  const user = useMemo(() => {
+    if (!token || !rawUser) return null;
+    try {
+      return JSON.parse(rawUser);
+    } catch {
+      return null;
+    }
+  }, [token, rawUser]);
 
   const logout = () => {
     localStorage.removeItem("token");
@@ -79,8 +82,13 @@ function Navbar() {
 
         <div className="flex items-center gap-2">
           {token && user?.name && (
-            <span className="hidden max-w-[140px] truncate text-sm text-slate-500 dark:text-slate-400 lg:inline">
-              Hi, {user.name}
+            <span className="hidden items-center gap-1.5 text-sm text-slate-500 dark:text-slate-400 lg:inline-flex">
+              <span className="max-w-[140px] truncate">Hi, {user.name}</span>
+              {user.isDemo && (
+                <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-200">
+                  Demo
+                </span>
+              )}
             </span>
           )}
           <button

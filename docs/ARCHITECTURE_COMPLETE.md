@@ -173,14 +173,21 @@ AI-Job-Application-Tracker/
 
 | HTTP | Endpoint | Auth | Controller |
 |------|----------|------|------------|
+| GET | `/api/health` | Public (liveness) | `server.js` |
+| GET | `/api/ready` | Public (readiness) | `server.js` |
 | POST | `/api/auth/register` | Public | `register` |
 | POST | `/api/auth/login` | Public | `login` |
+| POST | `/api/auth/demo` | Public | `demoLogin` |
 | POST | `/api/jobs/add` | JWT | `addJob` |
 | GET | `/api/jobs/all` | JWT | `getJobs` |
 | PUT | `/api/jobs/update/:id` | JWT | `updateJob` |
 | DELETE | `/api/jobs/delete/:id` | JWT | `deleteJob` |
 | GET | `/api/jobs/dashboard` | JWT | `getDashboardStats` |
-| POST | `/api/ai/analyze` | JWT + Multer | `analyzeResume` |
+| GET | `/api/stats/status` | JWT | `getStatusStats` |
+| GET | `/api/stats/timeline` | JWT | `getTimelineStats` |
+| GET | `/api/stats/match-scores` | JWT | `getMatchScoreStats` |
+| GET | `/api/stats/summary` | JWT | `getSummaryStats` |
+| POST | `/api/ai/analyze` | JWT + Multer (memory) | `analyzeResume` |
 | POST | `/api/ai/skill-gap` | JWT | `skillGapAnalysis` |
 
 ---
@@ -501,14 +508,13 @@ exports.updateJob = async (req, res) => {
 };
 ```
 
-### AI Controller — Multer + Cleanup (Current Pattern)
+### AI Controller — Memory Multer + PDF Guard (Actual Pattern)
 
 **Key behaviors in `aiController.js`:**
-1. Accept PDF via `upload.single("resume")` or raw `resumeText` in body.
-2. Parse PDF with `pdf-parse`.
-3. Call `aiService(resumeText, jobDescription)` for heuristic ATS score.
-4. Persist `ResumeAnalysis` document.
-5. **`finally` block:** `fs.unlinkSync` uploaded file (instant storage cleanup).
+1. Accept PDF via `upload.single("resume")` (`multer.memoryStorage()`, 8 MB max, PDF-only) or raw `resumeText` in body.
+2. Parse PDF buffer with `pdf-parse(req.file.buffer, { max: 15 })` (15-page limit, zero disk files).
+3. Call `analyzeResume(resumeText, jobDescription)` (`services/ai/index.js`) — computes single-pass heuristic baseline, calls OpenRouter (`deepseek/deepseek-chat`, 35s timeout, `max_tokens: 1800`) if API key exists, and falls back cleanly on error.
+4. Persist `ResumeAnalysis` document scoped to `userId: req.user`.
 
 ## 2.4 Central Server Entry (Enhanced Reference)
 
@@ -915,17 +921,16 @@ VITE_API_URL=http://localhost:5000/api
 
 ---
 
-# Production Hardening Checklist
+# Production Hardening Checklist (Updated)
 
-- [ ] Add `role` to User schema + `authorizeRoles` middleware
-- [ ] Scope job update/delete by `userId` (prevent IDOR)
-- [ ] Use `helmet`, `express-rate-limit` on `/api/auth`
-- [ ] Prefer HttpOnly cookies over `localStorage` for XSS resilience
-- [ ] Validate file MIME type and max size in Multer
-- [ ] Add `dashboard` stats endpoint to `job.js` frontend service
-- [ ] Centralize Axios 401 handling (already sketched in Phase 3)
-- [ ] MongoDB indexes on `userId`, `email`, compound `{ userId, status }`
-- [ ] Structured logging (pino/winston) instead of `console.log` only
+- [x] Scope job update/delete by `userId` + validate `ObjectId`, allowlist fields, `runValidators: true`, `http(s)` URL validation (IDOR & stored XSS prevented)
+- [x] Validate file MIME type, max size (8 MB), and max PDF pages (15) in Multer memory storage + `pdf-parse`
+- [x] Centralize Axios 401 handling, request timeouts (`45s` / `65s`), and cold-start `/api/health` warmup
+- [x] MongoDB compound indexes (`{ userId: 1, createdAt: -1 }`, `{ userId: 1, status: 1 }`, `{ userId: 1, atsScore: -1, createdAt: -1 }`), `.lean()`, and `.aggregate()` stats
+- [x] Gzip `compression`, CORS preflight caching (`maxAge: 86400`), `/api/health` liveness, `/api/ready` readiness, and graceful `SIGTERM` shutdown
+- [x] One-click recruiter demo login (`POST /api/auth/demo`) with isolated idempotent seeding
+- [ ] Optional future: `helmet`, `express-rate-limit` on `/api/auth`, HttpOnly cookies, structured JSON logger (`pino`)
+- [ ] Optional future: Multi-role RBAC if admin features are added later
 
 ---
 

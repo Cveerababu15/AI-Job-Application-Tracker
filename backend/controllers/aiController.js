@@ -2,23 +2,35 @@ const ResumeAnalysis = require("../models/ResumeAnalysis.js");
 const analyzeAI = require("../services/aiService.js");
 const pdfParse = require("pdf-parse");
 
+const MAX_STORED_CHARS = 15000;
+const MAX_PDF_PAGES = 15;
+
 exports.analyzeResume = async (req, res) => {
   try {
-    const jobDescription = (req.body.jobDescription || "").trim();
-    let resumeText = req.body.resumeText;
+    const jobDescription =
+      typeof req.body?.jobDescription === "string"
+        ? req.body.jobDescription.trim().slice(0, 20000)
+        : "";
+    let resumeText =
+      typeof req.body?.resumeText === "string"
+        ? req.body.resumeText.trim().slice(0, 20000)
+        : "";
+
+    if (!jobDescription) {
+      return res.status(400).json({ message: "Job description is required for comparison analysis." });
+    }
 
     if (req.file) {
       if (!req.file.buffer?.length) {
         return res.status(400).json({ message: "Uploaded PDF is empty or unreadable." });
       }
       try {
-        const pdfData = await pdfParse(req.file.buffer);
-        resumeText = (pdfData.text || "").trim();
+        const pdfData = await pdfParse(req.file.buffer, { max: MAX_PDF_PAGES });
+        resumeText = (pdfData.text || "").trim().slice(0, 20000);
       } catch (parseError) {
         console.error("PDF parse error:", parseError.message);
         return res.status(400).json({
           message: "Could not read this PDF. Try exporting it again or use a text-based PDF.",
-          error: parseError.message,
         });
       }
     }
@@ -29,16 +41,12 @@ exports.analyzeResume = async (req, res) => {
       });
     }
 
-    if (!jobDescription) {
-      return res.status(400).json({ message: "Job description is required for comparison analysis." });
-    }
-
     const aiResult = await analyzeAI(resumeText, jobDescription);
 
     const analysis = await ResumeAnalysis.create({
       userId: req.user,
-      resumeText: resumeText.slice(0, 15000),
-      jobDescription: jobDescription.slice(0, 15000),
+      resumeText: resumeText.slice(0, MAX_STORED_CHARS),
+      jobDescription: jobDescription.slice(0, MAX_STORED_CHARS),
       atsScore: aiResult.atsScore ?? 0,
       missingSkills: aiResult.missingSkills || [],
       skillsToAdd: aiResult.skillsToAdd || [],
@@ -55,16 +63,17 @@ exports.analyzeResume = async (req, res) => {
     });
   } catch (error) {
     console.error("Analysis Error:", error.message);
-    res.status(error.statusCode || 500).json({
+    return res.status(error.statusCode || 500).json({
       message: "Error analyzing resume",
-      error: error.message,
+      ...(process.env.NODE_ENV === "production" ? {} : { error: error.message }),
     });
   }
 };
 
 exports.skillGapAnalysis = async (req, res) => {
   try {
-    const { jobDescription } = req.body;
+    const jobDescription =
+      typeof req.body?.jobDescription === "string" ? req.body.jobDescription.trim() : "";
     if (!jobDescription) {
       return res.status(400).json({ message: "Job description is required for skill gap analysis." });
     }
@@ -74,8 +83,12 @@ exports.skillGapAnalysis = async (req, res) => {
       suggestions: "Consider taking courses or gaining experience in Skill X and Skill Y to improve your chances.",
     };
 
-    res.json({ message: "Skill gap analysis completed", result: aiResult });
+    return res.json({ message: "Skill gap analysis completed", result: aiResult });
   } catch (error) {
-    res.status(500).json({ message: "Skill gap analysis failed", error: error.message });
+    console.error("Skill gap analysis failed:", error.message);
+    return res.status(500).json({
+      message: "Skill gap analysis failed",
+      ...(process.env.NODE_ENV === "production" ? {} : { error: error.message }),
+    });
   }
 };

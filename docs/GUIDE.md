@@ -1,130 +1,85 @@
 # Guide: DeepSeek (OpenRouter) Resume Analysis Flow
 
-This guide explains how **resume vs job description** analysis works end-to-end in this project, including where the DeepSeek/OpenRouter API key is used and how the UI renders the results.
+This guide explains how **resume vs. job description** analysis works end-to-end in **JobTracker AI**, matching the actual codebase.
 
 ---
 
 ## 1) Backend: What happens when a user clicks “Compare resume to job”
 
 ### Route
-
 - **Endpoint**: `POST /api/ai/analyze`
 - **File**: `backend/routes/aiRoutes.js`
 - **Middleware chain**:
-  - `authMiddleware` → verifies JWT (Bearer token)
-  - `upload.single("resume")` → parses `multipart/form-data` and stores the PDF temporarily
-  - `aiController.analyzeResume` → parses PDF text + calls the AI service
+  1. `requireDbReady` (`backend/server.js`) → ensures MongoDB is connected (awaits startup connect or returns `503`).
+  2. `authMiddleware` (`backend/middleware/authMiddleware.js`) → verifies JWT Bearer token and validates `ObjectId`.
+  3. `handleUpload` (`backend/routes/aiRoutes.js` + `backend/config/multer.js`) → parses `multipart/form-data` using `multer.memoryStorage()` (PDF only, max **8 MB**, zero disk files written).
+  4. `aiController.analyzeResume` → extracts PDF text and runs the AI service.
 
-### Controller
-
-**File**: `backend/controllers/aiController.js`
-
-Flow:
-1. Reads `jobDescription` from request body.
-2. Reads `resumeText` from body OR (if file provided) parses PDF using `pdf-parse`.
-3. Calls `analyzeAI(resumeText, jobDescription)` from `backend/services/aiService.js`.
-4. Saves result into MongoDB as a `ResumeAnalysis` document.
-5. Always deletes the uploaded PDF file in the `finally` block (storage cleanup).
+### Controller (`backend/controllers/aiController.js`)
+1. Trims and caps `jobDescription` (required, up to 20,000 chars input; 15,000 chars stored).
+2. Extracts text from `req.file.buffer` via `pdf-parse` with `{ max: 15 }` (caps parsing at 15 pages to protect the Node event loop) or reads `req.body.resumeText`.
+3. Calls `analyzeResume(resumeText, jobDescription)` from `backend/services/ai/index.js` (re-exported by `backend/services/aiService.js`).
+4. Persists a `ResumeAnalysis` document scoped to `userId: req.user`.
+5. Returns `{ success: true, message, analysis, data }`.
 
 ---
 
-## 2) Backend: AI service (DeepSeek/OpenRouter + fallback)
+## 2) Backend: AI Service (OpenRouter + Single-Pass Heuristic Fallback)
 
-**File**: `backend/services/aiService.js`
+**Files**: `backend/services/ai/index.js`, `backend/services/ai/openRouter.js`, `backend/services/ai/heuristic.js`, `backend/services/ai/config.js`
 
-The service is designed to be reliable and fast:
-
-- If `OPENROUTER_API_KEY` exists, it calls OpenRouter with:
-  - **Model**: `deepseek/deepseek-v4-flash` (or `OPENROUTER_MODEL`)
+- **Single-pass baseline**: `analyzeResume` normalizes and slices inputs to `14,000` chars once, computes `heuristicCompare(resume, jd)` once, and passes that baseline to `callOpenRouter`.
+- **Key resolution (`getApiKey`)**: Uses `OPENROUTER_API_KEY`, or `OPENAI_API_KEY` if it starts with `sk-or-`.
+- **When API key is present**:
   - **Endpoint**: `https://openrouter.ai/api/v1/chat/completions`
-  - **Timeout**: ~20s (AbortController)
-  - **Response contract**: JSON only with keys:
-    - `atsScore` (0–100)
-    - `summary`
-    - `missingSkills`
-    - `skillsToAdd`
-    - `suggestions`
-    - `keyChanges`
-
-- If the OpenRouter call fails (network, key missing, bad JSON), the service **falls back** to a lightweight heuristic matcher so the API still returns a valid analysis and your app never “breaks”.
-
-### Why the app feels faster now
-
-- Large resume/JD text is sliced before sending to the AI provider (smaller payload → lower latency).
-- Fallback is constant-time keyword matching.
+  - **Model**: `process.env.OPENROUTER_MODEL || "deepseek/deepseek-chat"`
+  - **Timeout**: `35000` ms via `AbortController`
+  - **Output cap**: `max_tokens: 1800` with `response_format: { type: "json_object" }`
+  - Normalizes output against the `heuristic` baseline via `normalizeAnalysis`.
+- **Fallback behavior**: If no API key is configured, the request times out, or OpenRouter returns an error/invalid JSON, the service returns the local `heuristicCompare` result (`analysisSource: "heuristic"` or `"heuristic-fallback"`) so the user still gets a complete report.
 
 ---
 
 ## 3) Frontend: How the UI calls the backend
 
-### Axios instance + token attachment
-
-**File**: `frontend/src/services/api.js`
-
-- Reads `token` from `localStorage`
-- Adds `Authorization: Bearer <token>` to every request
-- Uses `VITE_API_URL` as the base URL (and auto-appends `/api`)
-
-### Resume Upload page
-
-**File**: `frontend/src/pages/ResumeUpload.jsx`
-
-Flow:
-1. User pastes job description.
-2. User uploads a PDF resume.
-3. The page builds `FormData`:
-   - `resume` → the PDF file
-   - `jobDescription` → trimmed text
-4. Sends:
-   - `API.post("/ai/analyze", formData)`
-5. Renders:
-   - Score (`atsScore`)
-   - Summary (now asked to explain “why this score”)
-   - Skills to add / missing skills
-   - “Changes to make on your resume” (bullet list formatting for clarity)
-   - Suggestions
+- **Axios instance (`frontend/src/services/api.js`)**:
+  - Attaches `Authorization: Bearer <token>` automatically.
+  - Default timeout is `45000` ms; `ResumeUpload.jsx` overrides to `{ timeout: 65000 }` for `/ai/analyze` to allow PDF upload + LLM completion.
+  - Redirects to `/login` on `401` while clearing `localStorage`.
+- **Resume Upload page (`frontend/src/pages/ResumeUpload.jsx`)**:
+  - Builds `FormData` with `resume` and `jobDescription`.
+  - Renders animated ATS score ring, section bars, matched/missing keywords, strengths, key changes, and responsive copy buttons (accessible on both mobile and desktop).
 
 ---
 
-## 4) Environment variables you must set (Backend)
+## 4) Environment Variables
 
-Create/update `backend/.env`:
+See `backend/.env.example` and `frontend/.env.example`:
 
 ```env
+# Backend (backend/.env)
 PORT=5000
-MONGO_URL=your_mongo_connection_string
-JWT_SECRET=your_secret
-
-# DeepSeek via OpenRouter
-OPENROUTER_API_KEY=your_openrouter_key
-OPENROUTER_MODEL=deepseek/deepseek-v4-flash
-
-# Optional performance tuning (8–14 recommended)
+NODE_ENV=development
+MONGO_URL=your_mongodb_connection_string
+JWT_SECRET=your_long_random_secret
 BCRYPT_SALT_ROUNDS=10
+CLIENT_URL=http://localhost:5173
+OPENROUTER_API_KEY=your_openrouter_key
+OPENROUTER_MODEL=deepseek/deepseek-chat
+ENABLE_DEMO_LOGIN=true
+DEMO_USER_EMAIL=demo@jobtracker.ai
 ```
 
-Frontend:
-
 ```env
+# Frontend (frontend/.env)
 VITE_API_URL=http://localhost:5000/api
 ```
 
 ---
 
-## 5) Result fields meaning (what users see)
+## 5) Quick Troubleshooting
 
-- **atsScore**: A 0–100 score estimating how well the resume matches the JD by skills/keywords and evidence.
-- **summary**: Human-readable explanation of the score (why it is high/medium/low).
-- **missingSkills**: Skills/requirements that appear in the JD but are not clearly present in the resume text.
-- **skillsToAdd**: The most important missing items to add/emphasize first.
-- **keyChanges**: Concrete, step-by-step improvements (displayed as bullets on the UI).
-- **suggestions**: Additional advice for structure and wording.
-
----
-
-## 6) Quick troubleshooting
-
-- **401 Unauthorized**: token missing/expired → log in again; check `localStorage.token`.
-- **AI returns fallback**: check `OPENROUTER_API_KEY` is set and backend restarted.
-- **Slow responses**: reduce PDF size, shorten JD text, confirm network connectivity.
-
+- **401 Unauthorized**: Token missing or expired — log in again or click **One-Click Recruiter Demo**.
+- **AI returns `Basic keyword report` banner**: `OPENROUTER_API_KEY` (or `sk-or-` `OPENAI_API_KEY`) is unset or the provider timed out after 35s; check your backend `.env` and restart.
+- **PDF parsing error**: Ensure the PDF is text-selectable (not a scanned image) and under 8 MB / 15 pages.
+- **First request feels slow on Render free tier**: The frontend automatically calls `GET /api/health` on landing/login/register to wake Render early and shows a cold-start message after 3.5 seconds.

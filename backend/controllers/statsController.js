@@ -80,7 +80,11 @@ exports.getStatusStats = async (req, res) => {
 
     return res.json(result);
   } catch (error) {
-    return res.status(500).json({ message: "Error fetching status stats", error: error.message });
+    console.error("Error fetching status stats:", error.message);
+    return res.status(500).json({
+      message: "Error fetching status stats",
+      ...(process.env.NODE_ENV === "production" ? {} : { error: error.message }),
+    });
   }
 };
 
@@ -103,13 +107,20 @@ exports.getTimelineStats = async (req, res) => {
     startDate.setUTCDate(startDate.getUTCDate() - (weeks - 1) * 7);
 
     const rows = await JobApplication.aggregate([
-      { $match: { userId } },
+      {
+        $match: {
+          userId,
+          $or: [
+            { appliedDate: { $gte: startDate } },
+            { appliedDate: { $exists: false }, createdAt: { $gte: startDate } },
+          ],
+        },
+      },
       {
         $addFields: {
           effectiveDate: { $ifNull: ["$appliedDate", "$createdAt"] },
         },
       },
-      { $match: { effectiveDate: { $gte: startDate } } },
       {
         $group: {
           _id: {
@@ -142,7 +153,11 @@ exports.getTimelineStats = async (req, res) => {
 
     return res.json(timeline);
   } catch (error) {
-    return res.status(500).json({ message: "Error fetching timeline stats", error: error.message });
+    console.error("Error fetching timeline stats:", error.message);
+    return res.status(500).json({
+      message: "Error fetching timeline stats",
+      ...(process.env.NODE_ENV === "production" ? {} : { error: error.message }),
+    });
   }
 };
 
@@ -153,48 +168,49 @@ exports.getMatchScoreStats = async (req, res) => {
       return res.status(401).json({ message: "Invalid user" });
     }
 
-    // Prefer job-level match scores if added in future schema enhancements
-    const jobScores = await JobApplication.aggregate([
-      {
-        $match: {
-          userId,
-          $or: [
-            { matchScore: { $type: "number" } },
-            { atsScore: { $type: "number" } },
-          ],
+    // Run job-level score lookup and resume analysis aggregation in parallel
+    const [jobScores, resumeAnalyses] = await Promise.all([
+      JobApplication.aggregate([
+        {
+          $match: {
+            userId,
+            $or: [
+              { matchScore: { $type: "number" } },
+              { atsScore: { $type: "number" } },
+            ],
+          },
         },
-      },
-      {
-        $project: {
-          _id: 0,
-          company: "$companyName",
-          role: "$role",
-          score: { $ifNull: ["$matchScore", "$atsScore"] },
-          createdAt: 1,
+        {
+          $project: {
+            _id: 0,
+            company: "$companyName",
+            role: "$role",
+            score: { $ifNull: ["$matchScore", "$atsScore"] },
+            createdAt: 1,
+          },
         },
-      },
-      { $sort: { score: -1, createdAt: -1 } },
-      { $limit: 10 },
-      { $project: { company: 1, role: 1, score: 1 } },
+        { $sort: { score: -1, createdAt: -1 } },
+        { $limit: 10 },
+        { $project: { company: 1, role: 1, score: 1 } },
+      ]),
+      ResumeAnalysis.aggregate([
+        { $match: { userId, atsScore: { $type: "number" } } },
+        { $sort: { atsScore: -1, createdAt: -1 } },
+        { $limit: 10 },
+        {
+          $project: {
+            _id: 0,
+            score: "$atsScore",
+            jobDescription: 1,
+            createdAt: 1,
+          },
+        },
+      ]),
     ]);
 
     if (jobScores.length > 0) {
       return res.json(jobScores);
     }
-
-    const resumeAnalyses = await ResumeAnalysis.aggregate([
-      { $match: { userId, atsScore: { $type: "number" } } },
-      { $sort: { atsScore: -1, createdAt: -1 } },
-      { $limit: 10 },
-      {
-        $project: {
-          _id: 0,
-          score: "$atsScore",
-          jobDescription: 1,
-          createdAt: 1,
-        },
-      },
-    ]);
 
     const result = resumeAnalyses.map((item) => ({
       company: `ATS Scan (${formatShortUtcDate(item.createdAt)})`,
@@ -204,7 +220,11 @@ exports.getMatchScoreStats = async (req, res) => {
 
     return res.json(result);
   } catch (error) {
-    return res.status(500).json({ message: "Error fetching match score stats", error: error.message });
+    console.error("Error fetching match score stats:", error.message);
+    return res.status(500).json({
+      message: "Error fetching match score stats",
+      ...(process.env.NODE_ENV === "production" ? {} : { error: error.message }),
+    });
   }
 };
 
@@ -215,51 +235,49 @@ exports.getSummaryStats = async (req, res) => {
       return res.status(401).json({ message: "Invalid user" });
     }
 
-    const [jobSummary] = await JobApplication.aggregate([
-      { $match: { userId } },
-      {
-        $group: {
-          _id: null,
-          total: { $sum: 1 },
-          interviews: {
-            $sum: { $cond: [{ $eq: ["$status", "Interviewing"] }, 1, 0] },
-          },
-          offers: {
-            $sum: { $cond: [{ $eq: ["$status", "Offered"] }, 1, 0] },
-          },
-          rejected: {
-            $sum: { $cond: [{ $eq: ["$status", "Rejected"] }, 1, 0] },
+    const [[jobSummary], [resumeScoreSummary]] = await Promise.all([
+      JobApplication.aggregate([
+        { $match: { userId } },
+        {
+          $group: {
+            _id: null,
+            total: { $sum: 1 },
+            interviews: {
+              $sum: { $cond: [{ $eq: ["$status", "Interviewing"] }, 1, 0] },
+            },
+            offers: {
+              $sum: { $cond: [{ $eq: ["$status", "Offered"] }, 1, 0] },
+            },
+            rejected: {
+              $sum: { $cond: [{ $eq: ["$status", "Rejected"] }, 1, 0] },
+            },
+            avgJobScore: {
+              $avg: {
+                $cond: [
+                  {
+                    $or: [
+                      { $isNumber: "$matchScore" },
+                      { $isNumber: "$atsScore" },
+                    ],
+                  },
+                  { $ifNull: ["$matchScore", "$atsScore"] },
+                  null,
+                ],
+              },
+            },
           },
         },
-      },
-    ]);
-
-    const [jobScoreSummary] = await JobApplication.aggregate([
-      {
-        $match: {
-          userId,
-          $or: [
-            { matchScore: { $type: "number" } },
-            { atsScore: { $type: "number" } },
-          ],
-        },
-      },
-      {
-        $group: {
-          _id: null,
-          avgScore: { $avg: { $ifNull: ["$matchScore", "$atsScore"] } },
-        },
-      },
-    ]);
-
-    let avgScore = jobScoreSummary?.avgScore;
-    if (typeof avgScore !== "number") {
-      const [resumeScoreSummary] = await ResumeAnalysis.aggregate([
+      ]),
+      ResumeAnalysis.aggregate([
         { $match: { userId, atsScore: { $type: "number" } } },
         { $group: { _id: null, avgScore: { $avg: "$atsScore" } } },
-      ]);
-      avgScore = resumeScoreSummary?.avgScore;
-    }
+      ]),
+    ]);
+
+    const avgScore =
+      typeof jobSummary?.avgJobScore === "number"
+        ? jobSummary.avgJobScore
+        : resumeScoreSummary?.avgScore;
 
     return res.json({
       total: jobSummary?.total || 0,
@@ -270,6 +288,10 @@ exports.getSummaryStats = async (req, res) => {
         typeof avgScore === "number" ? Math.round(avgScore * 10) / 10 : null,
     });
   } catch (error) {
-    return res.status(500).json({ message: "Error fetching summary stats", error: error.message });
+    console.error("Error fetching summary stats:", error.message);
+    return res.status(500).json({
+      message: "Error fetching summary stats",
+      ...(process.env.NODE_ENV === "production" ? {} : { error: error.message }),
+    });
   }
 };

@@ -5,7 +5,7 @@ import {
   HiOutlineCloudArrowUp,
   HiOutlineSparkles,
 } from "react-icons/hi2";
-import API from "../services/api.js";
+import API, { getApiErrorMessage } from "../services/api.js";
 
 function formatKeyChanges(value) {
   if (!value) return "";
@@ -206,17 +206,14 @@ function ResumeUpload() {
     setLoading(true);
     setResult(null);
     try {
-      const res = await API.post("/ai/analyze", formData);
+      const res = await API.post("/ai/analyze", formData, { timeout: 65000 });
       const next = res.data?.data || res.data?.analysis || res.data?.result || null;
       setResult(next);
       toast.success(res.data.message || "Analysis complete.");
     } catch (err) {
-      const msg =
-        err.response?.data?.error ||
-        err.response?.data?.message ||
-        err.message ||
-        "Analysis failed.";
-      toast.error(msg);
+      if (err?.response?.status !== 401) {
+        toast.error(getApiErrorMessage(err, "Analysis failed."));
+      }
     } finally {
       setLoading(false);
     }
@@ -605,7 +602,7 @@ function ResumeUpload() {
                         <button
                           type="button"
                           onClick={() => handleCopy(b, "Bullet copied!")}
-                          className="invisible rounded-lg border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 group-hover:visible dark:border-[#2A2D3E] dark:bg-[#1A1D27] dark:text-slate-200 dark:hover:bg-[#1E2230]"
+                          className="shrink-0 rounded-lg border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-700 opacity-100 transition hover:bg-slate-50 sm:opacity-0 sm:group-hover:opacity-100 dark:border-[#2A2D3E] dark:bg-[#1A1D27] dark:text-slate-200 dark:hover:bg-[#1E2230]"
                         >
                           Copy
                         </button>

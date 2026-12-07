@@ -11,6 +11,12 @@ import { toast } from "react-toastify";
 import { HiOutlineBriefcase, HiOutlineTrash } from "react-icons/hi2";
 
 import { deleteJob, getJobs, updateJob } from "../services/job.js";
+import { getApiErrorMessage } from "../services/api.js";
+
+function isSafeHttpUrl(url) {
+  if (typeof url !== "string") return false;
+  return /^https?:\/\//i.test(url.trim());
+}
 
 const STATUS_OPTIONS = ["Applied", "Interviewing", "Offered", "Rejected"];
 
@@ -71,7 +77,13 @@ const JobRow = memo(function JobRow({
             {job.role}
           </p>
 
-          {job.jobLink && (
+          {job.notes && (
+            <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
+              {job.notes}
+            </p>
+          )}
+
+          {isSafeHttpUrl(job.jobLink) && (
             <a
               href={job.jobLink}
               target="_blank"
@@ -146,9 +158,9 @@ function Jobs() {
 
       setJobs(Array.isArray(res.data) ? res.data : []);
     } catch (err) {
-      toast.error(
-        err.response?.data?.message || "Failed to load jobs."
-      );
+      if (err?.response?.status !== 401) {
+        toast.error(getApiErrorMessage(err, "Failed to load jobs."));
+      }
     } finally {
       setLoading(false);
     }
